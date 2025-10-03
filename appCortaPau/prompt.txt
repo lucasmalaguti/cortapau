@@ -1,0 +1,439 @@
+vamos recriar TODO o software CortaPau do arquivo zip no macOS, usando o pdf como guia.
+algumas regras de negócios:
+
+
+- Interface:
+Toda a interface do usuário terá a aparência semelhante ao usada pelo site do chatGPT, esquema de cores, fontes, botões, tudo similar e moderno. O foco também será para usuário MOBILE, mas também adaptável para uso em DESKTOP.
+
+Tela de Login:
+nessa tela o usuário faz o login, com opção de fazer login com gov.br. 
+deverá também conter opções clássicas de tela de login como recuperação de senha e novo cadastro.
+
+
+
+Tela Nova Solicitação:
+Aqui o usuário cadastra novas solicitações e deve conter entradas para detalhar o tipo de serviço necessário, como: 
+- Tipo de problema: Risco Elétrico, Dano ao patrimônio, Risco de quedas, etc.. aqui deverá ter o título Tipo de problema e um dropdown menu com as opções de problemas.
+- Endereço: Aqui o usuário poderá escrever o endereço de solicitação, usar a localização do dispositivo, ou usar um mapa para settar um ponto no local desejado.
+- Adicione imagens: O usuário poderá enviar imagens sendo usando a câmera do dispositivo ou selecionando algum arquivo do dispositivo.
+- Faça uma breve descrição: Local para que o usuário descreva os acontecimentos e riscos envolvendo a solicitação.
+- Botão de Cadastrar Solicitação: após e somente após o usuário preencher todos os campos, ele poderá enviar a solicitação.
+
+Tela Solicitações:
+Aqui o usuário pode consultar todas as solicitações cadastradas no sistema, separadas por 3 categorias: Minhas Solicitações, Solicitações Próximas, Todas as Solicitações. Cada uma das categorias deve listar solicitações de acordo. Ao selecionar alguma solicitação o usuário poderá ver todos os detalhes da solicitação (informações da tela anterior: tipo de problema, endereço, foto, etc..) e o mais importante, o STATUS da solicitação: Em Aberto, Em atendimento, Concluida e Não Concluida. Cada um dos STATUS deverá ter uma cor correspondente.
+
+Tela Atender Solicitação:
+nessa tela o usuário poderá fazer uma busca pelos atendimentos com filtros de localização e tipo de problema para maior agilidade.
+Aqui somente usuários com nível de usuário "operário" poderá atualizar o atendimento.
+Ao selecionar alguma solicitação o usuário poderá ver os detalhes da solicitação e poderá acessar uma nova tela de atendimento, onde poderá selecionar Encaminhamento para: Defesa Civil, Bombeiros, Companhia de Energia, também poderá atualizar o status da solicitação em: Atendido com sucesso, Não atendido ou Encaminhado. Também poderá descrever as atividades feitas no campo Descrição do Atendimento.
+
+
+Vamos usar as tecnologias usadas na primeira tentativa que está no chat "Análise de arquivos ZIP" daqui com uma consideração especial de que vamos desenvolver no MACOS:
+
+
+
+Corta Pau – Plano técnico e desenvolvimento (Etapa 2)
+
+Documento vivo com o passo a passo detalhado para construir um novo software (autoral) que atende aos objetivos definidos na Etapa 1: registro de solicitações, geolocalização, histórico público, acompanhamento do andamento, notificações e engajamento comunitário.
+
+0) Norte do projeto (resumo)
+
+Problema: baixa transparência e dificuldade de acompanhar solicitações de manejo arbóreo; riscos à população e serviços essenciais.
+
+Público: cidadãos do município (inicial: São Paulo) + lideranças comunitárias.
+
+Solução: app mobile + API pública que registra solicitações georreferenciadas, mostra histórico/andamento, notifica mudanças e permite o engajamento da comunidade.
+
+Diferenciais deste novo software: arquitetura moderna, código em TypeScript, Postgres + PostGIS, mapas abertos, design system autoral, auditoria e LGPD by design, canal público de transparência e gamificação opcional.
+
+1) Arquitetura de alto nível
+
+Componentes
+
+Mobile app: React Native (Expo), Android/iOS. Bibliotecas: React Navigation, React Query, Expo Location, MapLibre GL (Mapbox style), Firebase Cloud Messaging (notificações push).
+
+API: Fastify (TypeScript), Zod para validação, Prisma ORM, JWT (com refresh), RBAC (USER/AGENTE/ADMIN), rate-limit e CORS configurados.
+
+Banco de dados: PostgreSQL 16 + PostGIS (geometrias e consultas por proximidade).
+
+Cache/Filas: Redis 7 (jobs de notificação, deduplicação/merge de solicitações próximas, e-mails assíncronos).
+
+Armazenamento de anexos: S3-compatível (MinIO em dev, S3 em prod). Upload assinado.
+
+Mapa: Tiles de OpenStreetMap via MapTiler/MapLibre. Geocoding reverso opcional (Nominatim/self-host).
+
+Observabilidade: pino (logs JSON), Prometheus/OpenTelemetry (métricas/tracing), Sentry (erros).
+
+CI: GitHub Actions (lint, test, build, prisma migrate, docker build/push).
+
+Fluxo principal
+
+Usuário autentica (e-mail/senha + e-mail OTP opcional) → recebe accessToken (15min) e refreshToken (7d).
+
+Cria uma Solicitação com texto, fotos, location (POINT) e categoria.
+
+API persiste, roda regras de proximidade para sugerir merge/relacionamento com solicitações existentes no raio X.
+
+Comunidade acompanha feed público (mapa/lista) com filtros (status, data, distância, categoria) e histórico (eventos).
+
+Mudanças de status geram notificações (push/e-mail). Auditoria registra quem/quando/onde alterou.
+
+2) Modelo de dados (Prisma + Postgres + PostGIS)
+2.1 Esquema Prisma (arquivo packages/db/schema.prisma)
+generator client {
+provider = "prisma-client-js"
+}
+
+
+datasource db {
+provider = "postgresql"
+url = env("DATABASE_URL")
+}
+
+
+// Extensão PostGIS será habilitada via migration SQL
+
+
+enum Role { USER AGENTE ADMIN }
+
+
+enum Status { NOVA EM_TRIAGEM EM_ATENDIMENTO SUSPENSA CONCLUIDA }
+
+
+enum Categoria { RISCO_QUEDA FIOS_ENROSCO PODA_ROTINEIRA OUTROS }
+
+
+model Usuario {
+id String @id @default(cuid())
+nome String
+email String @unique
+hash String // argon2
+role Role @default(USER)
+createdAt DateTime @default(now())
+updatedAt DateTime @updatedAt
+solicitacoes Solicitacao[] @relation("AutorSolicitacao")
+eventos Evento[]
+}
+
+
+model Solicitacao {
+id String @id @default(cuid())
+titulo String
+descricao String
+categoria Categoria
+prioridade Int @default(3) // 1..5
+status Status @default(NOVA)
+// Localização: guardamos WGS84 em tabela e expomos como lat/lng na API
+lat Float
+lng Float
+// Campo bruto do PostGIS (gerenciado por migration SQL)
+// Não mapeado em Prisma; consultas geoespaciais via $queryRaw
+protocoloOficial String? // se usuário tiver nº do 156
+autor Usuario @relation("AutorSolicitacao", fields: [autorId], references: [id])
+autorId String
+createdAt DateTime @default(now())
+updatedAt DateTime @updatedAt
+anexos Anexo[]
+eventos Evento[]
+tags String[]
+}
+
+
+model Evento {
+id String @id @default(cuid())
+tipo String // e.g., "STATUS_CHANGE", "COMENTARIO"
+descricao String?
+antigoStatus Status?
+novoStatus Status?
+createdAt DateTime @default(now())
+autor Usuario? @relation(fields: [autorId], references: [id])
+autorId String?
+solicitacao Solicitacao @relation(fields: [solicitacaoId], references: [id])
+solicitacaoId String
+}
+
+
+model Anexo {
+id String @id @default(cuid())
+url String
+mime String
+tamanhoBytes Int
+createdAt DateTime @default(now())
+solicitacao Solicitacao @relation(fields: [solicitacaoId], references: [id])
+solicitacaoId String
+}
+
+2.2 Migration SQL para PostGIS (apps/api/prisma/migrations/0001_postgis/migration.sql)
+-- Habilita PostGIS
+CREATE EXTENSION IF NOT EXISTS postgis;
+
+
+-- Tabela auxiliar para geometrias
+ALTER TABLE "Solicitacao"
+ADD COLUMN IF NOT EXISTS geom geometry(Point, 4326);
+
+
+-- Popula geom a partir de lat/lng
+UPDATE "Solicitacao" SET geom = ST_SetSRID(ST_MakePoint("lng", "lat"), 4326) WHERE geom IS NULL;
+
+
+-- Trigger para manter geom em sincronia
+CREATE OR REPLACE FUNCTION set_geom_from_latlng() RETURNS trigger AS $$
+BEGIN
+NEW.geom := ST_SetSRID(ST_MakePoint(NEW.lng, NEW.lat), 4326);
+RETURN NEW;
+END; $$ LANGUAGE plpgsql;
+
+
+DROP TRIGGER IF EXISTS trg_set_geom ON "Solicitacao";
+CREATE TRIGGER trg_set_geom BEFORE INSERT OR UPDATE ON "Solicitacao"
+FOR EACH ROW EXECUTE FUNCTION set_geom_from_latlng();
+
+
+-- Índice geoespacial
+CREATE INDEX IF NOT EXISTS idx_solicitacao_geom ON "Solicitacao" USING GIST (geom);
+
+2.3 Consultas espaciais (exemplos)
+// Solicitações num raio (metros) de uma coordenada
+const rows = await prisma.$queryRawUnsafe(
+`SELECT * FROM "Solicitacao"
+WHERE ST_DWithin(geom::geography, ST_MakePoint($1, $2)::geography, $3)
+ORDER BY "createdAt" DESC
+LIMIT $4 OFFSET $5`, lng, lat, raioMetros, limit, offset);
+
+3) Contratos de API (Fastify + Zod)
+3.1 Autenticação
+
+POST /auth/register → body { nome, email, senha }
+
+POST /auth/login → body { email, senha } → { accessToken, refreshToken }
+
+POST /auth/refresh → body { refreshToken }
+
+3.2 Solicitações
+
+POST /solicitacoes → cria (com anexos assinados)
+
+GET /solicitacoes → lista pública com filtros ?status&categoria&lat&lng&raio&texto&page
+
+GET /solicitacoes/:id → detalhes + histórico (eventos) + anexos
+
+PATCH /solicitacoes/:id/status → muda status (AGENTE/ADMIN)
+
+POST /solicitacoes/:id/eventos → comentário/atualização
+
+3.3 Uploads
+
+POST /uploads/sign → URL assinada S3
+
+3.4 Esquemas Zod (exemplo)
+import { z } from "zod";
+
+
+export const createSolicitacaoBody = z.object({
+titulo: z.string().min(3),
+descricao: z.string().min(5),
+categoria: z.enum(["RISCO_QUEDA","FIOS_ENROSCO","PODA_ROTINEIRA","OUTROS"]),
+prioridade: z.number().int().min(1).max(5).default(3),
+lat: z.number().min(-90).max(90),
+lng: z.number().min(-180).max(180),
+protocoloOficial: z.string().optional(),
+tags: z.array(z.string()).max(10).optional(),
+anexos: z.array(z.object({ url: z.string().url(), mime: z.string() })).max(5).optional()
+});
+
+
+4) Segurança, LGPD e Auditoria
+
+Consentimento explícito para coleta de localização, câmera e dados pessoais.
+
+Minimização de dados: coletar apenas o necessário.
+
+Bases legais: execução de políticas públicas/legítimo interesse + consentimento; política de privacidade clara.
+
+Criptografia: HTTPS (TLS), senhas com argon2id, JWT assinado (RS256), refresh rotativo.
+
+Auditoria: tabela Evento + IP/User-Agent; trilha de alterações de status.
+
+Rate limiting por IP, detecção de abuso, CAPTCHA em endpoints sensíveis.
+
+5) Design System (autoral)
+
+Tipografia: Inter (UI), JetBrains Mono (dados).
+
+Cores: base neutra + primária jade (ou violet) com contrastes AA.
+
+Espaçamento: escala 4px; radius 16px/24px em cartões/botões.
+
+Componentes: AppBar, BottomTabs, CardSolicitacao, BadgeStatus, Mapa com pins e clusters, Sheet de detalhes.
+
+Animações: microinterações ≤ 150ms (press/hover/enter), transições suaves.
+
+6) Ambiente de desenvolvimento
+6.1 Monorepo (Turborepo + pnpm)
+.
+├─ apps/
+│ ├─ api/ # Fastify API
+│ └─ mobile/ # React Native (Expo)
+├─ packages/
+│ ├─ db/ # Prisma schema + client
+│ ├─ config/ # eslint, tsconfig base, prettier
+│ └─ ui/ # componentes RN compartilhados (opcional)
+├─ infra/
+│ └─ docker/
+└─ .github/workflows/
+
+
+6.2 Docker Compose (dev)
+version: "3.9"
+services:
+db:
+image: postgis/postgis:16-3.5
+environment:
+POSTGRES_PASSWORD: postgres
+POSTGRES_USER: postgres
+POSTGRES_DB: cortapau
+ports: ["5432:5432"]
+volumes: ["dbdata:/var/lib/postgresql/data"]
+
+
+redis:
+image: redis:7
+ports: ["6379:6379"]
+
+
+minio:
+image: minio/minio
+command: server /data --console-address :9001
+environment:
+MINIO_ROOT_USER: minio
+MINIO_ROOT_PASSWORD: minio123
+ports: ["9000:9000","9001:9001"]
+volumes: ["miniodata:/data"]
+
+
+volumes:
+dbdata:
+miniodata:
+
+
+6.3 Variáveis de ambiente (exemplo .env na API)
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/cortapau
+JWT_PRIVATE_KEY_BASE64=... # chave RSA privada base64 (gerar)
+JWT_PUBLIC_KEY_BASE64=...
+REDIS_URL=redis://localhost:6379
+S3_ENDPOINT=http://localhost:9000
+S3_REGION=us-east-1
+S3_BUCKET=cortapau-dev
+S3_ACCESS_KEY_ID=minio
+S3_SECRET_ACCESS_KEY=minio123
+
+7) Passo a passo – Sprint 1 (fundação técnica)
+
+Objetivo: API básica funcional + app móvel com autenticação e criação/listagem de solicitações no mapa.
+
+Bootstrap do monorepo
+
+- Iniciar repo, configurar Turborepo, pnpm, workspaces.
+
+- Adicionar packages/config (eslint/prettier/tsconfig base) e packages/db (Prisma).
+
+Subir infraestrutura local
+
+- docker compose up -d (db/redis/minio).
+
+- Criar bucket cortapau-dev no console do MinIO.
+
+API
+
+- apps/api: Fastify + pino + zod + prisma.
+
+- Implementar /health, /auth/register, /auth/login, /auth/refresh.
+
+- Implementar /solicitacoes (POST/GET), /solicitacoes/:id (GET).
+
+- Upload assinado /uploads/sign (restrito autenticado).
+
+- Testes (Vitest + Supertest) para os endpoints acima.
+
+- Seed de usuário admin.
+
+Migrations
+
+- prisma migrate dev (gera tabelas).
+
+- Aplicar migration SQL do PostGIS (0001) e criar índice GIST.
+
+- Validar consulta por raio.
+
+Mobile App (Expo)
+
+- Telas: Login → Tabs: Mapa | Minhas | Nova | Perfil.
+
+- Permissão e obtenção de localização; exibir pins das solicitações próximas (raio padrão 2km).
+
+- Formulário de nova solicitação com upload (URL assinada) + envio.
+
+Design System
+
+- Paleta, tipografia, ícones, badges de status, componentes básicos (botão, input, card, banner).
+
+- Tema dark/light.
+
+Observabilidade & Segurança
+
+- Logs request/response (correlation id).
+
+- Rate limit básico; CORS apenas para o app.
+
+- Sentry (API e mobile) configurado com DSN.
+
+Critérios de aceite (S1)
+
+- Usuário registra/login, cria solicitação com foto e localização automática.
+
+- Mapa mostra as solicitações com cluster e abre sheet com detalhes.
+
+- Lista “Minhas solicitações”.
+
+- Testes API cobrindo 80% dos endpoints S1.
+
+
+
+8) Passo a passo – Sprint 2 (andamento, histórico e notificações)
+
+Eventos: rota para comentar/atualizar; timeline na tela de detalhes.
+
+Status flow: EM_TRIAGEM → EM_ATENDIMENTO → CONCLUIDA (com validação por perfil).
+
+Notificações: FCM topic por solicitação + subscription do autor e interessados.
+
+Deduplicação: sugerir merge quando nova solicitação cai a <100m de outra ativa; exibir alerta ao usuário antes de criar.
+
+Acessibilidade: revisão de contraste/labels; suporte a voice-over.
+
+Aceite (S2): push ao mudar status; timeline funcionando; alerta de duplicidade; auditoria de quem mudou o status.
+
+9) Gamificação (opcional, Sprint 3)
+
+Pontuação por contribuições válidas (criar com evidência + não duplicada; comentar com dados úteis).
+
+Insígnias por níveis de participação.
+
+Ranking local com opt-in.
+
+10) Estratégia de diferenciação (técnica e visual)
+
+Arquitetura distinta (TS + Fastify + Prisma + PostGIS + Expo).
+
+Modelos/nomes diferentes (Solicitação/Eventos/Anexos/Status).
+
+Design system próprio (paleta, tipografia, componentes).
+
+Funcionalidades novas: deduplicação por proximidade, auditoria detalhada, uploads assinados, feed transparente.
+
+
+
+
+Por favor, leve esses pontos de 1 a 10 com BASTANTE flexibilidade, isso é só um rascunho de idéias que vamos usar como base, mas não devemos usar como regra, necessariamente.
+Todo o projeto será feito no diretório /Users/malaguti/Univali/HOW9/segunda entrega/appCortaPau2

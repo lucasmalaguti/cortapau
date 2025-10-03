@@ -1,0 +1,56 @@
+# ---------------- General / OS ----------------
+.DS_Store
+Thumbs.db
+
+# ---------------- Node / Expo ----------------
+node_modules/
+npm-debug.log*
+yarn-error.log*
+.expo/
+.expo-shared/
+dist/
+build/
+coverage/
+
+# ---------------- App Mobile (RN/Expo) ----------------
+# iOS
+ios/Pods/
+ios/build/
+ios/DerivedData/
+*.xcworkspace/xcuserdata/
+*.xcuserdatad/
+# Android
+android/.gradle/
+android/.idea/
+android/local.properties
+android/build/
+android/app/build/
+*.keystore
+
+# ---------------- TypeScript ----------------
+*.tsbuildinfo
+
+# ---------------- Env / Secrets ----------------
+.env
+.env.*
+!.env.example
+
+# ---------------- Prisma ----------------
+prisma/dev.db
+prisma/dev.db-journal
+prisma/*.sqlite
+prisma/*.db
+# Migrations sim, banco local não
+!prisma/migrations/**
+
+# ---------------- Logs ----------------
+*.log
+*.log.*
+logs/
+nohup.out
+
+# ---------------- Editor ----------------
+.vscode/*
+!.vscode/extensions.json
+.idea/
+

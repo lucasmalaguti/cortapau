@@ -1,0 +1,82 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  OPERARIO
+  ADMIN
+}
+
+model Usuario {
+  id           String        @id @default(cuid())
+  email        String        @unique
+  nome         String
+  hash         String
+  role         Role          @default(USER)   // <— ADICIONADO na etapa anterior
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  solicitacoes Solicitacao[]
+  eventos      Evento[]      // <— ADICIONE ESTA LINHA (back-relation para Evento.autor)
+}
+
+enum Status {
+  NOVA
+  EM_ATENDIMENTO
+  CONCLUIDA
+  NAO_CONCLUIDA
+}
+
+enum Categoria {
+  RISCO_ELETRICO
+  DANO_PATRIMONIO
+  RISCO_QUEDAS
+  OUTROS
+}
+
+
+model Solicitacao {
+  id         String      @id @default(cuid())
+  titulo     String
+  descricao  String
+  categoria  Categoria
+  status     Status      @default(NOVA)
+  endereco   String
+  lat        Float? 
+  lng        Float?
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+
+  autorId    String
+  autor      Usuario     @relation(fields: [autorId], references: [id])
+
+  eventos    Evento[]
+  imagens    Imagem[]    // <- relação 1:N
+}
+
+model Imagem {
+  id            String       @id @default(cuid())
+  dataUrl       String       @db.Text
+  solicitacaoId String
+  solicitacao   Solicitacao  @relation(fields: [solicitacaoId], references: [id])
+  createdAt     DateTime     @default(now())
+}
+
+model Evento {
+  id             String       @id @default(cuid())
+  solicitacao    Solicitacao  @relation(fields: [solicitacaoId], references: [id])
+  solicitacaoId  String
+  tipo           String       // "STATUS" | "ENCAMINHAMENTO"
+  descricao      String?
+  de             Status?
+  para           Status?
+  encaminhamento String?      // "Defesa Civil" | "Bombeiros" | "Companhia de Energia"
+  autor          Usuario?     @relation(fields: [autorId], references: [id])
+  autorId        String?
+  createdAt      DateTime     @default(now())
+}
